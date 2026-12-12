@@ -50,7 +50,7 @@ function home(){
   timer=setTimeout(async()=>{const box=$('#res');if(!box)return;if(q.length<2){box.innerHTML='';return}
    try{const d=await get(`https://geocoding-api.open-meteo.com/v1/search?count=8&language=pl&name=${encodeURIComponent(q)}`);
     if(n!==seq)return;
-    box.innerHTML=list((d.results||[]).map(r=>({name:r.name,sub:[r.admin1,r.country].filter(Boolean).join(', '),lat:r.latitude,lon:r.longitude,pop:r.population,tz:r.timezone})),'Brak wyników. Sprawdź pisownię.')+'<small>Wyszukiwanie: Open-Meteo / GeoNames</small>';
+    box.innerHTML=list((d.results||[]).map(r=>({name:r.name,sub:[r.admin1,r.country].filter(Boolean).join(', '),cc:r.country_code,lat:r.latitude,lon:r.longitude,pop:r.population,tz:r.timezone})),'Brak wyników. Sprawdź pisownię.')+'<small>Wyszukiwanie: Open-Meteo / GeoNames</small>';
    }catch{box.innerHTML=fail('wyszukiwarka')}},350)};
 }
 
@@ -105,17 +105,72 @@ async function tab(i){
    r.push('Wygodne buty do zwiedzania');
    el.innerHTML=`<div class="card"><ul>${r.map(x=>`<li>${x}</li>`).join('')}</ul></div><p class="mu">Rekomendacja na podstawie prognozy na 7 dni (${Math.round(lo)}° do ${Math.round(hi)}°). Lokalne zasady ubioru sprawdź przed wyjazdem.</p>${meteo()}`;
   }else if(i===3){
-   const q=`[out:json][timeout:25];(nwr(around:5000,${p.lat},${p.lon})[tourism~"^(attraction|museum|viewpoint)$"][name];nwr(around:5000,${p.lat},${p.lon})[amenity=hospital][name];);out center 60;`;
-   const d=await get('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});if(!ok())return;
-   const card=e=>{const c=e.center||e;return`<div class="card">${esc(e.tags.name)}<br><a target="_blank" href="https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=17/${c.lat}/${c.lon}">Pokaż na mapie</a></div>`};
-   const h=d.elements.filter(e=>e.tags.amenity),a=d.elements.filter(e=>!e.tags.amenity);
-   el.innerHTML=`<h2>Atrakcje do 5 km</h2>${a.map(card).join('')||'<p class="mu">Brak danych w OpenStreetMap.</p>'}<h2>Szpitale</h2>${h.map(card).join('')||'<p class="mu">Brak danych. To nie znaczy, że w okolicy nie ma szpitala.</p>'}${src('OpenStreetMap','https://www.openstreetmap.org/copyright')}`;
+   const q=`[out:json][timeout:20];(nwr(around:5000,${p.lat},${p.lon})[tourism~"^(attraction|museum|viewpoint)$"][name];nwr(around:5000,${p.lat},${p.lon})[amenity=hospital][name];);out center 60;`;
+   let d;
+   for(const u of ['https://overpass-api.de/api/interpreter','https://overpass.private.coffee/api/interpreter']){
+    try{d=await get(u,{method:'POST',body:new URLSearchParams({data:q}),signal:AbortSignal.timeout(15000)});if(d.elements.length||!d.remark)break;d=null}catch{d=null}
+   }
+   const card=(name,url)=>`<div class="card">${esc(name)}<br><a target="_blank" rel="noopener" href="${url}">Zobacz</a></div>`;
+   if(d){
+    const c=e=>{const x=e.center||e;return card(e.tags.name,`https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lon}#map=17/${x.lat}/${x.lon}`)};
+    const h=d.elements.filter(e=>e.tags.amenity),at=d.elements.filter(e=>!e.tags.amenity);
+    if(!ok())return;
+    el.innerHTML=`<h2>Atrakcje do 5 km</h2>${at.map(c).join('')||'<p class="mu">Brak danych w OpenStreetMap.</p>'}<h2>Szpitale</h2>${h.map(c).join('')||'<p class="mu">Brak danych. To nie znaczy, że w okolicy nie ma szpitala.</p>'}${src('OpenStreetMap','https://www.openstreetmap.org/copyright')}`;
+   }else{
+    const w=await get(`https://pl.wikipedia.org/w/api.php?action=query&list=geosearch&gscoord=${p.lat}%7C${p.lon}&gsradius=10000&gslimit=30&format=json&origin=*`);
+    if(!ok())return;
+    el.innerHTML=`<p class="mu">OpenStreetMap nie odpowiada, więc poniżej są miejsca z Wikipedii w promieniu 10 km (nie tylko atrakcje). Lista szpitali jest niedostępna.</p>${w.query.geosearch.map(x=>card(x.title,'https://pl.wikipedia.org/?curid='+x.pageid)).join('')||'<p class="mu">Brak wyników.</p>'}${src('Wikipedia','https://pl.wikipedia.org')}`;
+   }
   }else{
-   el.innerHTML=`<div class="card"><b>Ocena ryzyka: brak wystarczających danych</b><br>Aplikacja nie pobiera jeszcze ostrzeżeń. To nie oznacza braku zagrożeń.</div>
+   const [adv,ind]=await Promise.all([advice(p),indicators(p)]),risk=ind+adv;if(!ok())return;
+   el.innerHTML=`${risk}
    ${[['Ostrzeżenia MSZ','https://www.gov.pl/web/dyplomacja/informacje-dla-podrozujacych'],['Zdrowie i szczepienia (CDC)','https://wwwnc.cdc.gov/travel/destinations/list'],['Informacje o krajach (WHO)','https://www.who.int/countries'],['Katastrofy naturalne (GDACS)','https://www.gdacs.org']].map(x=>`<div class="card"><a target="_blank" rel="noopener" href="${x[1]}">${x[0]}</a></div>`).join('')}
    <p class="mu">Zalecenia zdrowotne potwierdź u lekarza medycyny podróży. W UE numer alarmowy to 112.</p>`;
   }
  }catch{if(ok())el.innerHTML=fail(tabs[i])}
+}
+
+function part(d,slug,title){
+ const x=(d.details.parts||[]).find(y=>y.slug===slug);if(!x)return '';
+ const body=typeof x.body==='string'?x.body:(x.body||[]).find(b=>b.content_type==='text/html')?.content||'';
+ const doc=new DOMParser().parseFromString(body,'text/html');
+ return `<details class="card"><summary><b>${title}</b></summary>${[...doc.querySelectorAll('h2,h3,p,li')].map(e=>e.tagName[0]==='H'?`<h3>${esc(e.textContent)}</h3>`:`<p>${esc(e.textContent)}</p>`).join('')}</details>`;
+}
+const LEVEL=['🟢 Niskie','🟡 Umiarkowane','🟠 Wysokie','🔴 Bardzo wysokie'];
+async function indicators(p){
+ const wb=async id=>{try{const x=(await get(`https://api.worldbank.org/v2/country/${p.cc}/indicator/${id}?format=json&mrnev=1`))[1][0];return x.value==null?null:x}catch{return null}};
+ const since=new Date().getFullYear()-10+'-01-01';
+ const [hom,mal,tb,water,quake]=await Promise.all([
+  ...(p.cc?['VC.IHR.PSRC.P5','SH.MLR.INCD.P3','SH.TBS.INCD','SH.H2O.SMDW.ZS'].map(wb):[null,null,null,null]),
+  get(`https://earthquake.usgs.gov/fdsnws/event/1/count?format=geojson&latitude=${p.lat}&longitude=${p.lon}&maxradiuskm=300&minmagnitude=5&starttime=${since}`).catch(()=>null)]);
+ const lv=(v,t)=>t.filter(x=>v>=x).length, found=[];
+ const row=(name,x,t,unit)=>{if(!x)return `<div class="card"><b>${name}</b><br>Brak wystarczających danych</div>`;const l=lv(x.value,t);found.push(l);return `<div class="card"><b>${name}: ${LEVEL[l]}</b><br>${+x.value.toFixed(1)} ${unit} (${x.date})</div>`};
+ const rows=row('Przestępczość (zabójstwa)',hom,[2,8,20],'na 100 tys. mieszkańców')
+  +row('Gruźlica',tb,[10,100,300],'zachorowań na 100 tys.')
+  +row('Malaria',mal,[.001,10,100],'na 1000 osób zagrożonych')
+  +row('Woda pitna',water&&{value:100-water.value,date:water.date},[5,20,50],'% ludności bez bezpiecznie zarządzanej wody')
+  +row('Trzęsienia ziemi',quake&&{value:quake.count,date:'od '+since.slice(0,4)},[1,10,50],'o sile 5+ w promieniu 300 km');
+ const top=found.length?LEVEL[Math.max(...found)]:'Brak wystarczających danych';
+ return `<div class="card"><b>Najwyższa ocena: ${top}</b><br><small>Z ${found.length} dostępnych wskaźników z 5. Progi są orientacyjne i przyjęte przez aplikację. Dane krajowe nie opisują kradzieży ani konkretnej dzielnicy.</small></div>${rows}
+ ${src('World Bank','https://data.worldbank.org')}${src('USGS (trzęsienia ziemi)','https://earthquake.usgs.gov')}
+ <h2>Szczepienia</h2><div class="card">Lista potrzebnych i zalecanych szczepień dla tego kraju:<br><a target="_blank" rel="noopener" href="${cdc(p.cc)}">Otwórz na stronie CDC (po angielsku)</a><br><small>Skonsultuj ją z lekarzem, najlepiej co najmniej miesiąc przed wyjazdem.</small></div><h2>Ostrzeżenia i opisy</h2>`;
+}
+function cdc(cc){
+ const base='https://wwwnc.cdc.gov/travel/destinations/';
+ if(!cc||cc==='US')return base+'list';
+ const n={MM:'burma',TR:'turkey',CZ:'czech-republic'}[cc]||new Intl.DisplayNames(['en'],{type:'region'}).of(cc).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z]+/g,'-').replace(/^-|-$/g,'');
+ return base+'traveler/none/'+n;
+}
+async function advice(p){
+ const none=t=>`<div class="card"><b>Ocena ryzyka: brak danych</b><br>${t} To nie oznacza braku zagrożeń.</div>`;
+ if(!p.cc)return none('To zapisane miejsce nie ma kodu kraju. Wyszukaj je ponownie.');
+ const fix={US:'usa',CZ:'czech-republic',TR:'turkey',CI:'cote-d-ivoire',CD:'democratic-republic-of-the-congo',MM:'myanmar-burma',VA:'italy'};
+ const slug=fix[p.cc]||new Intl.DisplayNames(['en'],{type:'region'}).of(p.cc).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/&/g,'and').replace(/[^a-z]+/g,'-').replace(/^-|-$/g,'');
+ try{
+  const d=await get('https://www.gov.uk/api/content/foreign-travel-advice/'+slug),a=d.details.alert_status||[];
+  const L={avoid_all_travel_to_whole_country:'Bardzo wysokie: odradza wszelkie podróże do całego kraju',avoid_all_but_essential_travel_to_whole_country:'Wysokie: odradza podróże inne niż niezbędne do całego kraju',avoid_all_travel_to_parts:'Bardzo wysokie w części kraju: odradza wszelkie podróże do niektórych regionów',avoid_all_but_essential_travel_to_parts:'Wysokie w części kraju: odradza podróże inne niż niezbędne do niektórych regionów'};
+  return `<div class="card"><b>Ostrzeżenia dla kraju</b><br>${a.length?a.map(x=>esc(L[x]||x)).join('<br>'):'Brak oficjalnego odradzania podróży. To nie jest ocena „niskie ryzyko”.'}</div>${part(d,'safety-and-security','Przestępczość, katastrofy i bezpieczeństwo (po angielsku)')}${part(d,'health','Zdrowie i choroby (po angielsku)')}${src('rząd Wielkiej Brytanii (FCDO), po angielsku','https://www.gov.uk/foreign-travel-advice/'+slug)}<p><small>Ostatnia aktualizacja źródła: ${new Date(d.public_updated_at).toLocaleDateString('pl-PL')}</small></p>`;
+ }catch{return none('Nie udało się pobrać ostrzeżeń dla tego kraju.')}
 }
 
 function trips(){
