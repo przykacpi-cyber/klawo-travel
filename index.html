@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Klawo Travel</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#07151c;--card:#102b38;--line:#21424f;--tx:#eaf4f3;--mu:#93afb5;--ac:#36bfa5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.5 Figtree,system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:calc(20px + env(safe-area-inset-top)) 16px 100px}
+h1{font-size:2rem;line-height:1.15;margin:8px 0 16px;font-weight:800}h2{font-size:1.2rem;margin:24px 0 10px}
+a{color:var(--ac)}small,.mu{color:var(--mu)}
+input,button,select{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:10px 16px}
+input{width:100%}button{cursor:pointer}.on,.go{background:var(--ac);color:#06201b;border-color:var(--ac);font-weight:600}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.card{background:var(--card);border-radius:20px;padding:16px;margin:10px 0}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.scroll{display:flex;gap:8px;overflow-x:auto;padding:4px 0}.scroll>*{flex:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}.grid .card{margin:0}
+.big{font-size:3rem;font-weight:800}img.hero{width:100%;height:240px;object-fit:cover;border-radius:24px}
+#map{height:360px;border-radius:20px}
+nav{position:fixed;z-index:1000;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:8px;background:var(--card);padding:10px 10px calc(10px + env(safe-area-inset-bottom))}
+@media(min-width:1000px){nav{top:0;right:auto;width:180px;flex-direction:column;justify-content:flex-start;padding-top:24px}main{padding-bottom:40px}body{padding-left:180px}}
+</style>
+</head>
+<body>
+<nav><button data-go="">Odkrywaj</button><button data-go="trips">Podróże</button></nav>
+<main id="app"></main>
+<script>
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const load=k=>{try{return JSON.parse(localStorage.getItem('kt_'+k))||[]}catch{return[]}};
+const save=(k,v)=>{try{localStorage.setItem('kt_'+k,JSON.stringify(v))}catch{alert('Nie udało się zapisać danych w tej przeglądarce.')}};
+const get=async(u,o)=>{const r=await fetch(u,o);if(!r.ok)throw Error(r.status);return r.json()};
+const now=()=>new Date().toLocaleString('pl-PL');
+const src=(n,u)=>`<p><small>Źródło: <a href="${u}" target="_blank" rel="noopener">${n}</a>. Pobrano: ${now()}</small></p>`;
+const fail=n=>`<div class="card">Dane (${n}) są teraz niedostępne. Spróbuj ponownie później.</div>`;
+const link=p=>'#d='+encodeURIComponent(JSON.stringify(p));
+const list=(a,empty)=>a.length?a.map(p=>`<div class="card"><a href="${link(p)}">${esc(p.name)}</a> <small>${esc(p.sub)}</small></div>`).join(''):`<p class="mu">${empty}</p>`;
+let P,W,map,timer,seq=0;
+
+function home(){
+ app.innerHTML=`<small>Klawo Travel</small><h1>Dokąd teraz?</h1>
+ <input id="q" type="search" placeholder="Miasto, wyspa, kraj…" aria-label="Szukaj miejsca"><div id="res"></div>
+ <h2>Ulubione</h2>${list(load('fav'),'Dodaj miejsce gwiazdką w raporcie.')}
+ <h2>Ostatnio przeglądane</h2>${list(load('hist'),'Wyszukaj pierwsze miejsce.')}`;
+ $('#q').oninput=e=>{clearTimeout(timer);const q=e.target.value.trim(),n=++seq;
+  timer=setTimeout(async()=>{const box=$('#res');if(!box)return;if(q.length<2){box.innerHTML='';return}
+   try{const d=await get(`https://geocoding-api.open-meteo.com/v1/search?count=8&language=pl&name=${encodeURIComponent(q)}`);
+    if(n!==seq)return;
+    box.innerHTML=list((d.results||[]).map(r=>({name:r.name,sub:[r.admin1,r.country].filter(Boolean).join(', '),lat:r.latitude,lon:r.longitude,pop:r.population,tz:r.timezone})),'Brak wyników. Sprawdź pisownię.')+'<small>Wyszukiwanie: Open-Meteo / GeoNames</small>';
+   }catch{box.innerHTML=fail('wyszukiwarka')}},350)};
+}
+
+const tabs=['Przegląd','Pogoda','Ubiór','Atrakcje','Bezpieczeństwo'];
+function report(p){
+ P=p;W=null;save('hist',[p,...load('hist').filter(x=>x.lat!==p.lat||x.lon!==p.lon)].slice(0,6));
+ const fav=load('fav').some(x=>x.lat===p.lat&&x.lon===p.lon);
+ app.innerHTML=`<h1>${esc(p.name)}</h1><p class="mu">${esc(p.sub)}</p>
+ <div class="row"><button id="fav">${fav?'★ W ulubionych':'☆ Dodaj do ulubionych'}</button><button class="go" id="plan">Przygotuj podróż</button></div>
+ <div class="scroll" id="tabs">${tabs.map(t=>`<button>${t}</button>`).join('')}</div><div id="tab"></div>`;
+ $('#fav').onclick=()=>{const a=load('fav').filter(x=>x.lat!==p.lat||x.lon!==p.lon);save('fav',fav?a:[p,...a]);report(p)};
+ $('#plan').onclick=()=>{const t=load('trips');t.unshift({id:Date.now(),place:p,from:'',to:'',items:['Paszport lub dowód','Ubezpieczenie','Ładowarka','Leki','Szczoteczka'].map(n=>({n,d:false}))});save('trips',t);location.hash='trips'};
+ document.querySelectorAll('#tabs button').forEach((b,i)=>b.onclick=()=>tab(i));tab(0);
+}
+
+async function weather(){
+ if(!W){W=await get(`https://api.open-meteo.com/v1/forecast?latitude=${P.lat}&longitude=${P.lon}&timezone=auto&forecast_hours=24&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,cloud_cover,wind_speed_10m&hourly=temperature_2m,precipitation_probability&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset,uv_index_max`);W.at=now()}
+ return W;
+}
+const meteo=()=>`<p><small>Źródło: <a href="https://open-meteo.com" target="_blank">Open-Meteo</a>. Pobrano: ${W.at}</small></p>`;
+
+async function tab(i){
+ const p=P,el=$('#tab'),n=++seq;el.dataset.n=n;
+ document.querySelectorAll('#tabs button').forEach((b,j)=>b.className=i===j?'on':'');
+ if(map){map.remove();map=null}
+ el.innerHTML='<p class="mu">Ładowanie…</p>';
+ const ok=()=>el.isConnected&&el.dataset.n==n;
+ try{
+  if(i===0){
+   let wiki='';
+   try{const s=await get(`https://pl.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(p.name)}`);
+    if(s.type==='standard'&&s.coordinates&&Math.abs(s.coordinates.lat-p.lat)<3&&Math.abs(s.coordinates.lon-p.lon)<3)
+     wiki=`${s.thumbnail?`<img class="hero" src="${esc(s.originalimage?.source||s.thumbnail.source)}" alt="${esc(p.name)}">`:''}<p>${esc(s.extract)}</p>${src('Wikipedia (CC BY-SA)',esc(s.content_urls.desktop.page))}`}catch{}
+   if(!ok())return;
+   el.innerHTML=(wiki||'<p class="mu">Brak opisu dla tego miejsca.</p>')+`<div class="card">Strefa czasowa: ${esc(p.tz||'brak danych')}<br>Populacja: ${p.pop?p.pop.toLocaleString('pl-PL'):'brak danych'}</div><div id="map"></div>`;
+   map=L.map('map').setView([p.lat,p.lon],11);
+   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+   L.circleMarker([p.lat,p.lon],{color:'#36bfa5',radius:9}).addTo(map);
+  }else if(i===1){
+   const w=await weather();if(!ok())return;const c=w.current,d=w.daily,h=w.hourly;
+   el.innerHTML=`<div class="card"><div class="big">${Math.round(c.temperature_2m)}°C</div>Odczuwalna ${Math.round(c.apparent_temperature)}°C<br>Chmury ${c.cloud_cover}%, opad ${c.precipitation} mm<br>Wiatr ${c.wind_speed_10m} km/h, wilgotność ${c.relative_humidity_2m}%<br>Wschód ${d.sunrise[0].slice(11)}, zachód ${d.sunset[0].slice(11)}</div>
+   <h2>Najbliższe 24 godziny</h2><div class="scroll">${h.time.map((t,k)=>`<div class="card">${t.slice(11)}<br><b>${Math.round(h.temperature_2m[k])}°</b><br><small>${h.precipitation_probability[k]??'–'}%</small></div>`).join('')}</div>
+   <h2>Prognoza 7 dni</h2><div class="grid">${d.time.map((t,k)=>`<div class="card">${t.slice(5).split('-').reverse().join('.')}<br><b>${Math.round(d.temperature_2m_max[k])}° / ${Math.round(d.temperature_2m_min[k])}°</b><br><small>opady ${d.precipitation_probability_max[k]??'–'}%</small></div>`).join('')}</div>
+   <p class="mu">To prognoza, nie typowy klimat miesiąca.</p>${meteo()}`;
+  }else if(i===2){
+   const d=(await weather()).daily;if(!ok())return;
+   const lo=Math.min(...d.temperature_2m_min),hi=Math.max(...d.temperature_2m_max),r=[];
+   if(lo<5)r.push('Ciepła kurtka, czapka i rękawiczki','Odzież termiczna');else if(lo<15)r.push('Bluza lub lekka kurtka na wieczory');
+   if(hi>24)r.push('Lekkie, przewiewne ubrania','Nakrycie głowy');
+   if(Math.max(...d.precipitation_probability_max)>40)r.push('Kurtka przeciwdeszczowa i nieprzemakalne buty');
+   if(Math.max(...d.uv_index_max)>=3)r.push('Krem z filtrem i okulary przeciwsłoneczne');
+   r.push('Wygodne buty do zwiedzania');
+   el.innerHTML=`<div class="card"><ul>${r.map(x=>`<li>${x}</li>`).join('')}</ul></div><p class="mu">Rekomendacja na podstawie prognozy na 7 dni (${Math.round(lo)}° do ${Math.round(hi)}°). Lokalne zasady ubioru sprawdź przed wyjazdem.</p>${meteo()}`;
+  }else if(i===3){
+   const q=`[out:json][timeout:25];(nwr(around:5000,${p.lat},${p.lon})[tourism~"^(attraction|museum|viewpoint)$"][name];nwr(around:5000,${p.lat},${p.lon})[amenity=hospital][name];);out center 60;`;
+   const d=await get('https://overpass-api.de/api/interpreter',{method:'POST',body:new URLSearchParams({data:q})});if(!ok())return;
+   const card=e=>{const c=e.center||e;return`<div class="card">${esc(e.tags.name)}<br><a target="_blank" href="https://www.openstreetmap.org/?mlat=${c.lat}&mlon=${c.lon}#map=17/${c.lat}/${c.lon}">Pokaż na mapie</a></div>`};
+   const h=d.elements.filter(e=>e.tags.amenity),a=d.elements.filter(e=>!e.tags.amenity);
+   el.innerHTML=`<h2>Atrakcje do 5 km</h2>${a.map(card).join('')||'<p class="mu">Brak danych w OpenStreetMap.</p>'}<h2>Szpitale</h2>${h.map(card).join('')||'<p class="mu">Brak danych. To nie znaczy, że w okolicy nie ma szpitala.</p>'}${src('OpenStreetMap','https://www.openstreetmap.org/copyright')}`;
+  }else{
+   el.innerHTML=`<div class="card"><b>Ocena ryzyka: brak wystarczających danych</b><br>Aplikacja nie pobiera jeszcze ostrzeżeń. To nie oznacza braku zagrożeń.</div>
+   ${[['Ostrzeżenia MSZ','https://www.gov.pl/web/dyplomacja/informacje-dla-podrozujacych'],['Zdrowie i szczepienia (CDC)','https://wwwnc.cdc.gov/travel/destinations/list'],['Informacje o krajach (WHO)','https://www.who.int/countries'],['Katastrofy naturalne (GDACS)','https://www.gdacs.org']].map(x=>`<div class="card"><a target="_blank" rel="noopener" href="${x[1]}">${x[0]}</a></div>`).join('')}
+   <p class="mu">Zalecenia zdrowotne potwierdź u lekarza medycyny podróży. W UE numer alarmowy to 112.</p>`;
+  }
+ }catch{if(ok())el.innerHTML=fail(tabs[i])}
+}
+
+function trips(){
+ const t=load('trips');
+ app.innerHTML='<h1>Moje podróże</h1>'+(t.map((x,i)=>`<div class="card" data-i="${i}"><h2><a href="${link(x.place)}">${esc(x.place.name)}</a></h2>
+ <div class="row"><label>Wyjazd <input type="date" data-k="from" value="${esc(x.from)}"></label><label>Powrót <input type="date" data-k="to" value="${esc(x.to)}"></label></div>
+ <p>Spakowane: ${x.items.filter(y=>y.d).length} z ${x.items.length}</p>
+ ${x.items.map((y,j)=>`<div><label><input type="checkbox" style="width:auto" data-j="${j}" ${y.d?'checked':''}> ${esc(y.n)}</label></div>`).join('')}
+ <div class="row"><input data-add placeholder="Dodaj rzecz i naciśnij Enter"><button data-del>Usuń podróż</button></div></div>`).join('')||'<p class="mu">Otwórz raport miejsca i wybierz „Przygotuj podróż”.</p>');
+ app.querySelectorAll('[data-i]').forEach(c=>{const x=t[c.dataset.i],done=()=>{save('trips',t);trips()};
+  c.onchange=e=>{const d=e.target.dataset;if(d.k)x[d.k]=e.target.value;else if(d.j)x.items[d.j].d=e.target.checked;else if('add'in d&&e.target.value.trim())x.items.push({n:e.target.value.trim(),d:false});done()};
+  c.querySelector('[data-del]').onclick=()=>{if(confirm('Usunąć tę podróż?')){t.splice(c.dataset.i,1);done()}};
+ });
+}
+
+function route(){
+ const h=location.hash.slice(1);seq++;if(map){map.remove();map=null}scrollTo(0,0);
+ document.querySelectorAll('nav button').forEach(b=>b.className=b.dataset.go===(h==='trips'?'trips':'')?'on':'');
+ if(h==='trips')return trips();
+ if(h.startsWith('d=')){try{return report(JSON.parse(decodeURIComponent(h.slice(2))))}catch{}}
+ home();
+}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{location.hash=b.dataset.go;if(!b.dataset.go)route()});
+onhashchange=route;route();
+</script>
+</body>
+</html>
